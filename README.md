@@ -230,7 +230,7 @@ Serves the built client and the API at **http://localhost:4000**. The SQLite fil
 - There is no authentication and no rate limit. Anyone who can reach the API can ingest, simulate or read traces, and request bodies up to 10 MB are accepted. Do not expose it to the public internet as-is.
 - Storage is one SQLite file written by one process. Nothing is ever deleted, so the file only grows. Ingestion and query speed have not been measured.
 - Service metrics are computed by reading every stored span on each request, which is fine for small data sets and will slow down as the data grows. Percentiles are over all stored spans, not a time window, and no throughput figure is reported.
-- Ingesting a trace ID that already exists replaces that trace. Span IDs are expected to be unique across traces.
+- Ingesting a trace ID that already exists replaces its complete span set, including removing omitted spans from service metrics and dependencies. Send a complete trace on each write, not an incremental batch. If storage fails, the original trace and spans remain intact. Span IDs are expected to be unique across traces.
 - The longest-child marker compares durations of non-root spans. The separate critical path estimate uses exclusive time and a parent chain; concurrent spans do not reveal a causal critical path.
 - Only the `traceparent` header is handled, not `tracestate`. Spans are not read from an OpenTelemetry exporter directly; they are posted in the JSON shape described above.
 - The sample mode keeps generated data in memory and reloads its original samples. Your workspace is saved separately in IndexedDB. Local browser storage can be cleared or evicted; exported files are the backup.
