@@ -1,6 +1,6 @@
 {
   "name": "tracepulse",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Distributed Tracing, OpenTelemetry Spans & Microservice Performance Observability Engine",
   "private": true,
   "type": "module",
