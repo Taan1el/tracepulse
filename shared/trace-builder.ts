@@ -2,6 +2,32 @@ import type { SpanRecord, TraceDetail, TraceSummary } from './types.js';
 import { buildSpanTree } from './trace-tree.js';
 import { parseInputSpans, SpanInputError } from './span-input.js';
 
+interface StatusSource {
+  startTimeMs: number;
+  attributes?: Record<string, string | number | boolean>;
+}
+
+function statusOf(span: StatusSource): number | null {
+  const code = span.attributes?.['http.response.status_code'] ?? span.attributes?.['http.status_code'];
+  return typeof code === 'number' ? code : null;
+}
+
+/** The request's status is the root span's. Without one, the earliest span that carries a status stands in for it. */
+export function traceHttpStatus(root: StatusSource, spans: StatusSource[]): number | null {
+  const own = statusOf(root);
+  if (own !== null) return own;
+  let status: number | null = null;
+  let earliest = Infinity;
+  for (const span of spans) {
+    const code = statusOf(span);
+    if (code !== null && span.startTimeMs < earliest) {
+      earliest = span.startTimeMs;
+      status = code;
+    }
+  }
+  return status;
+}
+
 /** Builds the stored form of a trace (summary, span tree, raw spans) from a validated span batch. */
 export function buildTraceFromInput(inputSpans: unknown, now: Date = new Date()): TraceDetail {
   const processedSpans: SpanRecord[] = parseInputSpans(inputSpans).map((s) => ({
@@ -17,13 +43,10 @@ export function buildTraceFromInput(inputSpans: unknown, now: Date = new Date())
 
   const serviceSet = new Set<string>();
   let hasError = false;
-  let httpStatus: number | null = null;
 
   for (const span of processedSpans) {
     serviceSet.add(span.serviceName);
     if (span.statusCode === 'ERROR') hasError = true;
-    const status = span.attributes?.['http.status_code'];
-    if (typeof status === 'number') httpStatus = status;
   }
 
   const summary: TraceSummary = {
@@ -35,7 +58,7 @@ export function buildTraceFromInput(inputSpans: unknown, now: Date = new Date())
     spanCount: processedSpans.length,
     services: Array.from(serviceSet),
     hasError,
-    httpStatus,
+    httpStatus: traceHttpStatus(rootNode, processedSpans),
     createdAt: now.toISOString(),
   };
 

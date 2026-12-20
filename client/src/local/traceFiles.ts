@@ -1,5 +1,6 @@
 import type { SpanEvent, SpanKind, SpanNode, SpanRecord, SpanStatusCode, TraceDetail } from '../../../shared/types.js';
 import { parseInputSpans, SpanInputError } from '../../../shared/span-input.js';
+import { traceHttpStatus } from '../../../shared/trace-builder.js';
 
 export const MAX_TRACE_FILE_BYTES = 32 * 1024 * 1024;
 export const MAX_TRACE_FILE_SPANS = 100_000;
@@ -345,20 +346,10 @@ function buildTrace(located: LocatedSpan[]): TraceDetail {
   const rawSpans: TraceFileSpan[] = validated.map((span, index) => ({ ...span, sourceTiming: located[index].span.sourceTiming, durationMs: milliseconds(spanTimes(located[index].span as SpanRecord)[1] - spanTimes(located[index].span as SpanRecord)[0]) }));
   const rootSpan = makeForest(rawSpans)[0];
   const [start, end] = traceBounds(rawSpans);
-  // The request's status is the root span's. Without one, the earliest span that carries a status stands in for it.
-  const statusOf = (span: SpanRecord) => { const code = span.attributes['http.response.status_code'] ?? span.attributes['http.status_code']; return typeof code === 'number' ? code : null; };
-  let httpStatus = statusOf(rootSpan);
-  if (httpStatus === null) {
-    let earliest = Infinity;
-    for (const span of rawSpans) {
-      const code = statusOf(span);
-      if (code !== null && span.startTimeMs < earliest) { earliest = span.startTimeMs; httpStatus = code; }
-    }
-  }
   return { rawSpans, rootSpan, summary: {
     id: rawSpans[0].traceId, rootSpanName: rootSpan.name, rootServiceName: rootSpan.serviceName,
     startTimeMs: milliseconds(start), durationMs: milliseconds(end - start), spanCount: rawSpans.length,
-    services: [...new Set(rawSpans.map(span => span.serviceName))], hasError: rawSpans.some(span => span.statusCode === 'ERROR'), httpStatus,
+    services: [...new Set(rawSpans.map(span => span.serviceName))], hasError: rawSpans.some(span => span.statusCode === 'ERROR'), httpStatus: traceHttpStatus(rootSpan, rawSpans),
     createdAt: new Date().toISOString(),
   } };
 }
