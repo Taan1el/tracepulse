@@ -56,11 +56,26 @@ jobs:
           done
           test "$ok" = "1"
           grep -qi '<div id="root"' index.html
-          healthy=0
-          for p in /health /api/health /healthz; do
-            if curl -fsS http://127.0.0.1:4000$p > /dev/null; then echo "health ok at $p"; healthy=1; break; fi
+          curl -fsS http://127.0.0.1:4000/livez
+          curl -fsS http://127.0.0.1:4000/readyz
+          curl -fsS http://127.0.0.1:4000/api/health > /dev/null
+          curl -sI http://127.0.0.1:4000/api/health | grep -i '^content-security-policy:'
+      - name: Check the container health status
+        run: |
+          status=starting
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' tracepulse)
+            if [ "$status" = "healthy" ]; then break; fi
+            sleep 2
           done
-          test "$healthy" = "1"
+          echo "health status: $status"
+          test "$status" = "healthy"
+      - name: Stop the container with SIGTERM and check it exits cleanly
+        run: |
+          start=$(date +%s)
+          docker stop -t 15 tracepulse
+          echo "stopped in $(( $(date +%s) - start )) s"
+          test "$(docker inspect --format '{{.State.ExitCode}}' tracepulse)" = "0"
       - name: Container logs
         if: always()
         run: docker logs tracepulse || true
