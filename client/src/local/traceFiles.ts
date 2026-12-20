@@ -217,7 +217,9 @@ function readJaeger(input: Record<string, unknown>): LocatedSpan[] {
         const metadataPath = `${path}.tracepulse`;
         const metadata = object(span.tracepulse, metadataPath);
         if (metadata.version !== 1) fail(`${metadataPath}.version`, 'unsupported local metadata version');
-        attributes = flatAttributes(metadata.attributes, `${metadataPath}.attributes`);
+        // Version 1.2.0 and later write attributes once, as tags. Only names that tags reuse keep a copy here.
+        if (metadata.attributes !== undefined) attributes = flatAttributes(metadata.attributes, `${metadataPath}.attributes`);
+        else attributes = Object.fromEntries(Object.entries(attributes).filter(([key]) => !JAEGER_DERIVED_TAGS.includes(key)));
         statusCode = status(metadata.statusCode, `${metadataPath}.statusCode`);
         spanKind = kind(metadata.kind, `${metadataPath}.kind`);
         if (metadata.statusMessage !== undefined && metadata.statusMessage !== null && typeof metadata.statusMessage !== 'string') fail(`${metadataPath}.statusMessage`, 'expected a string or null');
@@ -473,6 +475,9 @@ function microExport(value: bigint): number | string {
   const integer = value / 1000n;
   return integer <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(integer) : String(integer);
 }
+// Tags the export derives from span fields. An attribute with one of these names cannot be told apart from them in the tags.
+const JAEGER_DERIVED_TAGS = ['span.kind', 'otel.status_code', 'otel.status_description', 'error'];
+const needsAttributeCopy = (attributes: Attributes) => JAEGER_DERIVED_TAGS.some(key => Object.hasOwn(attributes, key));
 function tags(attributes: Attributes): Array<{ key: string; type: string; value: string | number | boolean }> {
   return Object.entries(attributes).map(([key, value]) => ({ key, type: typeof value === 'boolean' ? 'bool' : typeof value === 'number' ? Number.isInteger(value) ? 'int64' : 'float64' : 'string', value }));
 }
@@ -488,7 +493,7 @@ export function exportTraceFile(traces: TraceDetail[]): string {
         traceID: span.traceId, spanID: span.id, operationName: span.name, processID: processIds.get(span.serviceName),
         references: span.parentSpanId ? [{ refType: 'CHILD_OF', traceID: span.traceId, spanID: span.parentSpanId }] : [],
         startTime: microExport(start), duration: microExport(end - start), startTimeUnixNano: String(start), endTimeUnixNano: String(end),
-        tracepulse: { version: 1, attributes: span.attributes, kind: span.kind, statusCode: span.statusCode, ...(span.statusMessage !== undefined ? { statusMessage: span.statusMessage } : {}), events: span.events ?? [] },
+        tracepulse: { version: 1, ...(needsAttributeCopy(span.attributes) ? { attributes: span.attributes } : {}), kind: span.kind, statusCode: span.statusCode, ...(span.statusMessage !== undefined ? { statusMessage: span.statusMessage } : {}), events: span.events ?? [] },
         tags: tags({ ...span.attributes, 'span.kind': span.kind.toLowerCase(), 'otel.status_code': span.statusCode, error: span.statusCode === 'ERROR', ...(span.statusMessage != null ? { 'otel.status_description': span.statusMessage } : {}) }),
         logs: (span.events ?? []).map(event => ({ timestamp: microExport(BigInt(Math.trunc(event.timestampMs)) * 1_000_000n + BigInt(Math.round((event.timestampMs % 1) * 1_000_000))), fields: tags({ ...event.attributes, event: event.name }) })),
       };

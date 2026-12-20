@@ -69,6 +69,48 @@ describe('local trace files', () => {
     expect(parseTraceFile(exportTraceFile(traces), 'roundtrip.json')[0].rawSpans).toEqual(traces[0].rawSpans);
   });
 
+  describe('Jaeger export', () => {
+    function withAttributes(attributes: SpanRecord['attributes']): TraceDetail[] {
+      const traces = parseTraceFile(otlpText, 'source.json');
+      traces[0].rawSpans[0].attributes = attributes;
+      return traces;
+    }
+    type ExportedSpan = { tags: Array<{ key: string }>; tracepulse: { attributes?: unknown } };
+    const exportedSpans = (text: string) => (JSON.parse(text) as { data: Array<{ spans: ExportedSpan[] }> }).data[0].spans;
+
+    it('writes each attribute once, in the span tags', () => {
+      const marker = 'unique-attribute-value-0f3a9c';
+      const traces = withAttributes({ 'checkout.note': marker, 'cart.items': 3, 'cart.priority': false });
+      const text = exportTraceFile(traces);
+      expect(text.split(marker)).toHaveLength(2);
+      const [first] = exportedSpans(text);
+      expect(first.tags.filter(tag => tag.key === 'checkout.note')).toHaveLength(1);
+      expect(first.tracepulse.attributes).toBeUndefined();
+      expect(parseTraceFile(text, 'roundtrip.json')[0].rawSpans).toEqual(traces[0].rawSpans);
+    });
+
+    it('stays well under twice the size of its attributes, so a backup of a large file fits the import limit', () => {
+      const traces = withAttributes({ blob: 'x'.repeat(200_000) });
+      const size = exportTraceFile(traces).length;
+      expect(size).toBeGreaterThan(200_000);
+      expect(size).toBeLessThan(260_000);
+    });
+
+    it('keeps a second copy only for attribute names that Jaeger tags reuse for status and kind', () => {
+      const traces = withAttributes({ error: 'custom value', 'span.kind': 'custom kind' });
+      const [first] = exportedSpans(exportTraceFile(traces));
+      expect(first.tracepulse.attributes).toEqual({ error: 'custom value', 'span.kind': 'custom kind' });
+    });
+
+    it('still reads exports from earlier versions, which carried the second copy on every span', () => {
+      const traces = withAttributes({ 'checkout.note': 'kept', 'cart.items': 3 });
+      const file = JSON.parse(exportTraceFile(traces)) as { data: Array<{ spans: Array<ExportedSpan & { spanID: string }> }> };
+      const originals = new Map(traces[0].rawSpans.map(span => [span.id, span.attributes]));
+      for (const span of file.data[0].spans) span.tracepulse.attributes = originals.get(span.spanID);
+      expect(parseTraceFile(JSON.stringify(file), 'older.json')[0].rawSpans).toEqual(traces[0].rawSpans);
+    });
+  });
+
   it('reports the filename and precise unsupported or invalid field path', () => {
     expect(() => parseTraceFile('{', 'broken.json')).toThrow('broken.json: $: invalid JSON');
     expect(() => parseTraceFile('{}', 'other.json')).toThrow('other.json: $: unsupported format');
