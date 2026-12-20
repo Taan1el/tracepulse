@@ -46,6 +46,11 @@ export function requestId(incoming: string | string[] | undefined): string {
   return typeof incoming === 'string' && REQUEST_ID.test(incoming) ? incoming : randomUUID();
 }
 
+type WithOriginalUrl = IncomingMessage & { originalUrl?: string };
+
+// Inside a mounted router req.url has lost its prefix, so prefer the full path.
+const fullPath = (req: IncomingMessage) => ((req as WithOriginalUrl).originalUrl ?? req.url)?.split('?')[0];
+
 function cap(value: string | undefined, length = 200): string {
   return (value ?? '').replace(/[\r\n]/g, ' ').slice(0, length);
 }
@@ -61,8 +66,8 @@ export function requestLogger(logger: Logger) {
     },
     autoLogging: { ignore: (req) => req.url === '/livez' || req.url === '/readyz' },
     customLogLevel: (_req, res, error) => (error || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'),
-    customSuccessMessage: (req, res) => `${req.method} ${cap(req.url?.split('?')[0], 120)} ${res.statusCode}`,
-    customErrorMessage: (req, res) => `${req.method} ${cap(req.url?.split('?')[0], 120)} failed with ${res.statusCode}`,
+    customSuccessMessage: (req, res) => `${req.method} ${cap(fullPath(req), 120)} ${res.statusCode}`,
+    customErrorMessage: (req, res) => `${req.method} ${cap(fullPath(req), 120)} failed with ${res.statusCode}`,
     serializers: {
       req: (req: { id?: string; method?: string; url?: string; socket?: { remoteAddress?: string } }) => ({
         id: req.id,

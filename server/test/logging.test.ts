@@ -24,7 +24,7 @@ describe('logging', () => {
   it('writes one JSON line per request with the request id, status and path', async () => {
     await request(ctx.app).get('/api/services').set('X-Request-Id', 'abc-123');
     const entry = log.records().find((record) => record.req?.id === 'abc-123');
-    expect(entry).toMatchObject({ level: 30, service: 'tracepulse', req: { id: 'abc-123', method: 'GET', path: '/api/services' }, res: { statusCode: 200 } });
+    expect(entry).toMatchObject({ level: 30, service: 'tracepulse', msg: 'GET /api/services 200', req: { id: 'abc-123', method: 'GET', path: '/api/services' }, res: { statusCode: 200 } });
     expect(typeof entry!.time).toBe('string');
   });
 
