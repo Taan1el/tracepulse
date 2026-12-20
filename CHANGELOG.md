@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+## [1.2.0] - 2026-12-20
+
+### Added
+- `/livez` (the process answers) and `/readyz` (pings the database, answers 503 while shutting down). The container image has a health check against `/livez`.
+- JSON logs on stdout with a request id on every line, an `X-Request-Id` response header (a well-formed incoming one is reused), redaction of credentials, and `LOG_LEVEL`.
+- Rate limits for each client address: 60 trace uploads, 30 simulations and 300 other API requests a minute, answered with 429 and `Retry-After`. Set them with `INGEST_RATE_LIMIT`, `SIMULATE_RATE_LIMIT` and `API_RATE_LIMIT`.
+- `TRUST_PROXY` (a proxy hop count, never `true`) and `CORS_ORIGINS` (exact origins).
+- Graceful shutdown on SIGTERM and SIGINT: readiness fails, idle connections close, the database closes, and the process exits after at most 10 seconds.
+- The traceparent and import dialogs list problems in a summary that takes focus and links to the field, with a message that says what to do next.
+- After the first save the page asks the browser to keep the workspace storage and says whether it agreed.
+
+### Changed
+- Request bodies are limited to 4 MB for trace uploads (was 10 MB for every route) and 16 KB for everything else. A body that is not JSON now gets 415.
+- Errors are `application/problem+json` with `type`, `title`, `status`, `detail` and `instance`. The `success` and `error` fields stay with the same text.
+- Requests are checked against allowlists. Unknown fields in span batches and simulation options are rejected, and so are unknown query parameters. A batch holds at most 10,000 spans, and names, messages and attribute values have length caps. A malformed trace ID in the path returns 400 instead of 404, and upper-case IDs are found.
+- Cross-origin access is off unless `CORS_ORIGINS` lists origins (the server used to allow every origin).
+- SQLite sets `busy_timeout` and `synchronous=NORMAL` on every connection, tracks its schema in `user_version`, and has an index that covers service metrics. Service calls are grouped in SQLite instead of reading every span.
+- Workflow actions are pinned to commit SHAs.
+- A failed save to browser storage says whether the storage is full and tells you to export a backup and free space. A blocked storage upgrade now shows its own message.
+
+### Fixed
+- A trace takes its HTTP status from its root span for sample and server traces, not from the last span.
+- The Jaeger export writes each attribute once, so a backup of a file near the 32 MiB limit no longer grows past it. Older exports still import.
+- Focus no longer falls to the page after clearing the workspace or after confirming or cancelling a replacement.
+- The REST client explains an answer that is not JSON instead of failing to parse it.
+
+### Security
+- Responses carry HSTS, `nosniff`, a referrer policy, a permissions policy that denies camera, microphone and geolocation, `same-origin` opener and resource policies, a Content-Security-Policy that matches the GitHub Pages build, and no `X-Powered-By`. API responses are `no-store`.
+- Error responses never carry stack traces, SQL or file paths.
+
 ## [1.1.1] - 2026-11-14
 
 ### Fixed
@@ -17,7 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A new version of the offline app is now picked up: the page is fetched from the network first, and a notice offers a Reload button when an update is ready.
 - Exporting traces is more reliable: the temporary download link now stays valid for ten seconds instead of being released at once.
 
-## [Unreleased]
+## [1.1.0] - 2026-10-04
 
 ### Added
 - Automated accessibility checks for the trace list and waterfall, the Services and Service calls tabs and both dialogs, plus a keyboard test covering the filters, trace rows, spans and the traceparent dialog. The checks found no violations, so no interface changes were needed.
