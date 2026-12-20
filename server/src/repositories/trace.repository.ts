@@ -5,7 +5,7 @@ import type {
   ServiceMetric,
   ServiceDependencyEdge,
 } from '../../../shared/types.js';
-import { computeDependencies, computeServiceMetrics } from '../../../shared/analytics.js';
+import { computeServiceMetrics } from '../../../shared/analytics.js';
 
 export class TraceRepository {
   constructor(private db: DatabaseSync) {}
@@ -158,9 +158,10 @@ export class TraceRepository {
     }));
   }
 
+  /** Reads only service, duration and status, straight from idx_spans_service_metrics. */
   getServiceMetrics(): ServiceMetric[] {
     const rows = this.db
-      .prepare('SELECT service_name, duration_ms, status_code FROM spans')
+      .prepare('SELECT service_name, duration_ms, status_code FROM spans ORDER BY service_name, duration_ms')
       .all() as any[];
 
     return computeServiceMetrics(
@@ -168,19 +169,31 @@ export class TraceRepository {
     );
   }
 
+  /**
+   * One row per pair of services, grouped in SQLite, instead of every span copied into JavaScript.
+   * A call is a child span whose parent runs in a different service.
+   */
   getServiceDependencies(): ServiceDependencyEdge[] {
     const rows = this.db
-      .prepare('SELECT id, parent_span_id, service_name, duration_ms, status_code FROM spans')
+      .prepare(`
+        SELECT parent.service_name AS source, child.service_name AS target,
+               COUNT(*) AS call_count, SUM(child.duration_ms) AS total_ms,
+               SUM(CASE WHEN child.status_code = 'ERROR' THEN 1 ELSE 0 END) AS error_count
+        FROM spans AS child
+        JOIN spans AS parent ON parent.id = child.parent_span_id
+        WHERE parent.service_name <> child.service_name
+        GROUP BY parent.service_name, child.service_name
+        ORDER BY parent.service_name, child.service_name
+      `)
       .all() as any[];
 
-    return computeDependencies(
-      rows.map((r) => ({
-        id: r.id,
-        parentSpanId: r.parent_span_id,
-        serviceName: r.service_name,
-        durationMs: r.duration_ms,
-        statusCode: r.status_code,
-      }))
-    );
+    return rows.map((r) => ({
+      id: `${r.source}->${r.target}`,
+      source: r.source,
+      target: r.target,
+      callCount: r.call_count,
+      avgDurationMs: Math.round((r.total_ms / r.call_count) * 100) / 100,
+      errorCount: r.error_count,
+    }));
   }
 }
