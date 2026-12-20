@@ -13,7 +13,7 @@ describe.each(['/api/traces', '/api/simulate'])('JSON body errors on %s', endpoi
     { name: 'trailing comma', body: '{"spans":[],}', status: 400, error: 'Invalid JSON body' },
     { name: 'null', body: 'null', status: 400, error: 'Invalid JSON body' },
     { name: 'scalar', body: '42', status: 400, error: 'Invalid JSON body' },
-    { name: 'oversized body', body: JSON.stringify({ value: 'x'.repeat(10 * 1024 * 1024) }), status: 413, error: 'JSON body exceeds the 10 MB limit' },
+    { name: 'oversized body', body: JSON.stringify({ value: 'x'.repeat(endpoint === '/api/traces' ? 4 * 1024 * 1024 : 64 * 1024) }), status: 413, error: `JSON body exceeds the ${endpoint === '/api/traces' ? '4 MB' : '16 KB'} limit` },
     { name: 'unsupported charset', body: '{}', contentType: 'application/json; charset=iso-8859-1', status: 415, error: 'Unsupported JSON charset' },
     { name: 'unsupported encoding', body: '{}', encoding: 'unsupported', status: 415, error: 'Unsupported content encoding' },
   ];
@@ -27,7 +27,7 @@ describe.each(['/api/traces', '/api/simulate'])('JSON body errors on %s', endpoi
     if (encoding) req.set('Content-Encoding', encoding);
     const res = await req.send(body);
     expect(res.status).toBe(status);
-    expect(res.body).toEqual({ success: false, error });
+    expect(res.body).toMatchObject({ success: false, error });
     expect(ingest).not.toHaveBeenCalled();
     expect(simulate).not.toHaveBeenCalled();
     expect(batch).not.toHaveBeenCalled();

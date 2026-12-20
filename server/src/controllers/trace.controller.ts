@@ -4,7 +4,12 @@ import { SpanInputError } from '../../../shared/span-input.js';
 import { SimulatorService } from '../services/simulator.service.js';
 import { parseTraceQuery, TraceQueryError } from './trace-query.js';
 import { parseSimulationRequest, SimulationRequestError } from './simulation-request.js';
+import { IngestRequestError, parseIngestRequest } from './ingest-request.js';
+import { sendProblem } from '../problem.js';
 import { parseTraceparent, formatTraceparent, generateTraceId, generateSpanId } from '../../../shared/traceparent.js';
+
+const TRACE_ID = /^[0-9a-fA-F]{32}$/;
+const MAX_TRACEPARENT_LENGTH = 512;
 
 export class TraceController {
   constructor(
@@ -13,9 +18,9 @@ export class TraceController {
   ) {}
 
   // Log the cause server-side and send a fixed message, so internals never reach the client.
-  private fail(res: Response, message: string, err: unknown): void {
-    console.error(`[TracePulse] ${message}:`, err);
-    res.status(500).json({ success: false, error: message });
+  private fail(req: Request, res: Response, message: string, err: unknown): void {
+    req.log?.error({ err }, message);
+    sendProblem(res, 500, message);
   }
 
   health = (_req: Request, res: Response): void => {
@@ -28,20 +33,14 @@ export class TraceController {
 
   ingest = (req: Request, res: Response): void => {
     try {
-      const spans = req.body?.spans;
-      if (!spans || !Array.isArray(spans)) {
-        res.status(400).json({ success: false, error: 'Expected { spans: [] } in request body' });
-        return;
-      }
-
-      const result = this.traceService.ingestSpans(spans);
+      const result = this.traceService.ingestSpans(parseIngestRequest(req.body));
       res.status(201).json({ success: true, data: result });
     } catch (err: unknown) {
-      if (err instanceof SpanInputError) {
-        res.status(400).json({ success: false, error: err.message });
+      if (err instanceof SpanInputError || err instanceof IngestRequestError) {
+        sendProblem(res, 400, err.message);
         return;
       }
-      this.fail(res, 'Ingestion failed', err);
+      this.fail(req, res, 'Ingestion failed', err);
     }
   };
 
@@ -52,44 +51,48 @@ export class TraceController {
       res.json({ success: true, data: traces });
     } catch (err: unknown) {
       if (err instanceof TraceQueryError) {
-        res.status(400).json({ success: false, error: err.message });
+        sendProblem(res, 400, err.message);
         return;
       }
-      this.fail(res, 'Query failed', err);
+      this.fail(req, res, 'Query failed', err);
     }
   };
 
   getTraceById = (req: Request, res: Response): void => {
     try {
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-      const trace = this.traceService.getTraceById(id);
+      if (!TRACE_ID.test(id)) {
+        sendProblem(res, 400, 'Trace ID must be 32 hexadecimal characters');
+        return;
+      }
+      const trace = this.traceService.getTraceById(id.toLowerCase());
 
       if (!trace) {
-        res.status(404).json({ success: false, error: `Trace not found: ${id}` });
+        sendProblem(res, 404, `Trace not found: ${id}`);
         return;
       }
 
       res.json({ success: true, data: trace });
     } catch (err: unknown) {
-      this.fail(res, 'Failed to retrieve trace', err);
+      this.fail(req, res, 'Failed to retrieve trace', err);
     }
   };
 
-  getServices = (_req: Request, res: Response): void => {
+  getServices = (req: Request, res: Response): void => {
     try {
       const metrics = this.traceService.getServiceMetrics();
       res.json({ success: true, data: metrics });
     } catch (err: unknown) {
-      this.fail(res, 'Failed to retrieve services', err);
+      this.fail(req, res, 'Failed to retrieve services', err);
     }
   };
 
-  getServiceTopology = (_req: Request, res: Response): void => {
+  getServiceTopology = (req: Request, res: Response): void => {
     try {
       const topology = this.traceService.getServiceTopology();
       res.json({ success: true, data: topology });
     } catch (err: unknown) {
-      this.fail(res, 'Failed to retrieve topology', err);
+      this.fail(req, res, 'Failed to retrieve topology', err);
     }
   };
 
@@ -107,24 +110,28 @@ export class TraceController {
       }
     } catch (err: unknown) {
       if (err instanceof SimulationRequestError) {
-        res.status(400).json({ success: false, error: err.message });
+        sendProblem(res, 400, err.message);
         return;
       }
-      this.fail(res, 'Simulation failed', err);
+      this.fail(req, res, 'Simulation failed', err);
     }
   };
 
   parseTraceparentHeader = (req: Request, res: Response): void => {
     try {
-      const header = (req.headers['traceparent'] as string) || (req.query.traceparent as string);
-      if (!header) {
-        res.status(400).json({ success: false, error: 'Missing traceparent header or query parameter' });
+      const header = req.headers['traceparent'] ?? req.query.traceparent;
+      if (header === undefined || header === '') {
+        sendProblem(res, 400, 'Missing traceparent header or query parameter');
+        return;
+      }
+      if (typeof header !== 'string' || header.length > MAX_TRACEPARENT_LENGTH) {
+        sendProblem(res, 400, `The traceparent value must be a single string of at most ${MAX_TRACEPARENT_LENGTH} characters`);
         return;
       }
 
       const parsed = parseTraceparent(header);
       if (!parsed) {
-        res.status(400).json({ success: false, error: 'Invalid W3C traceparent header format' });
+        sendProblem(res, 400, 'Invalid W3C traceparent header format');
         return;
       }
 
@@ -144,7 +151,7 @@ export class TraceController {
         },
       });
     } catch (err: unknown) {
-      this.fail(res, 'Failed to parse traceparent', err);
+      this.fail(req, res, 'Failed to parse traceparent', err);
     }
   };
 

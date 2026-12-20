@@ -22,7 +22,7 @@ describe('Simulation request validation', () => {
     const batch = vi.spyOn(ctx.simulatorService, 'simulateBatch');
     const res = await request(ctx.app).post('/api/simulate').send(body);
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ success: false, error: expect.any(String) });
+    expect(res.body).toMatchObject({ success: false, error: expect.any(String) });
     expect(flow).not.toHaveBeenCalled();
     expect(batch).not.toHaveBeenCalled();
     expect(ctx.traceService.queryTraces()).toEqual([]);

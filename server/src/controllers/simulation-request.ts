@@ -1,5 +1,7 @@
 export class SimulationRequestError extends Error {}
 
+const FIELDS = ['flowType', 'injectAnomaly', 'batchCount'];
+
 export function parseSimulationRequest(body: unknown): {
   flowType: 'checkout' | 'auth' | 'search' | 'batch';
   injectAnomaly: boolean;
@@ -7,6 +9,9 @@ export function parseSimulationRequest(body: unknown): {
 } {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     throw new SimulationRequestError('Expected a simulation options object');
+  }
+  if (Object.keys(body).some((key) => !FIELDS.includes(key))) {
+    throw new SimulationRequestError(`The simulation options have a field that is not allowed; use only ${FIELDS.join(', ')}`);
   }
 
   const { flowType = 'checkout', injectAnomaly = false, batchCount } = body as Record<string, unknown>;

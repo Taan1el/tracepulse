@@ -79,6 +79,6 @@ describe('Span ingestion validation', () => {
     vi.spyOn(ctx.traceRepo, 'saveTraceWithSpans').mockImplementation(() => { throw new Error('private database path'); });
     const res = await request(ctx.app).post('/api/traces').send({ spans: [validSpan()] });
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ success: false, error: 'Ingestion failed' });
+    expect(res.body).toMatchObject({ success: false, error: 'Ingestion failed' });
   });
 });

@@ -1,11 +1,31 @@
 import { createApp } from './app.js';
+import { loadConfig } from './config.js';
+import { createLogger } from './logger.js';
+import { createShutdown, registerShutdown } from './lifecycle.js';
 
-const parsedPort = Number.parseInt(process.env.PORT ?? '', 10);
-const PORT = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536 ? parsedPort : 4000;
+const config = loadConfig(process.env);
+const logger = createLogger();
 
-const { app } = createApp();
+const ctx = createApp(undefined, true, { ...config, logger });
 
-app.listen(PORT, () => {
-  console.log(`[TracePulse Server] REST API listening on http://localhost:${PORT}`);
-  console.log(`[TracePulse Server] Ingestion endpoint ready at http://localhost:${PORT}/api/traces`);
+const server = ctx.app.listen(config.port, () => {
+  logger.info({
+    port: config.port,
+    nodeEnv: process.env.NODE_ENV ?? 'development',
+    trustProxy: config.trustProxy,
+    corsOrigins: config.corsOrigins.length,
+    rateLimits: config.rateLimits,
+  }, 'TracePulse is listening');
 });
+
+server.on('error', (err) => {
+  logger.error({ err, port: config.port }, 'Server failed to start');
+  process.exit(1);
+});
+
+registerShutdown(createShutdown({
+  server,
+  logger,
+  markNotReady: ctx.markNotReady,
+  closeResources: () => ctx.db.close(),
+}));

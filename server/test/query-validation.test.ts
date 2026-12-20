@@ -39,7 +39,7 @@ describe('Trace query filters', () => {
     const spy = vi.spyOn(ctx.traceRepo, 'queryTraces');
     const res = await request(ctx.app).get(`/api/traces?${query}`);
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ success: false, error: expect.any(String) });
+    expect(res.body).toMatchObject({ success: false, error: expect.any(String) });
     expect(spy).not.toHaveBeenCalled();
   });
 
