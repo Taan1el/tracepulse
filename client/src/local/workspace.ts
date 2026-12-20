@@ -9,6 +9,30 @@ const MODE_KEY = 'mode';
 /** The saved workspace exists but cannot be used, as opposed to browser storage failing to open. */
 export class SavedWorkspaceError extends Error {}
 
+/** Another tab holds the database open at an older version, so the upgrade cannot start. */
+export class StorageBlockedError extends Error {}
+
+/** A write to browser storage failed. The message says what to do next; the cause is kept for debugging. */
+export class StorageWriteError extends Error {
+  constructor(message: string, readonly quota: boolean, cause: unknown) {
+    super(message, { cause });
+  }
+}
+
+const QUOTA_MESSAGE = 'Browser storage is full. Nothing was saved, and what is open now is unchanged. Export a backup, free up space on this device, then try again.';
+const WRITE_MESSAGE = 'The browser could not save this. What is open now is unchanged. Export a backup, make sure this site is allowed to store data, then try again.';
+
+function isQuotaError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null
+    && ((error as { name?: unknown }).name === 'QuotaExceededError' || (error as { code?: unknown }).code === 22);
+}
+
+function writeFailure(error: unknown): StorageWriteError {
+  if (error instanceof StorageWriteError) return error;
+  const quota = isQuotaError(error);
+  return new StorageWriteError(quota ? QUOTA_MESSAGE : WRITE_MESSAGE, quota, error);
+}
+
 interface WorkspaceRecord<T> {
   version: 1;
   data: T;
@@ -43,7 +67,7 @@ function openDatabase(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error ?? new Error('Browser storage could not open.'));
     request.onblocked = () => {
       blocked = true;
-      reject(new Error('Close other TracePulse tabs to update browser storage.'));
+      reject(new StorageBlockedError('Close other TracePulse tabs to update browser storage.'));
     };
     request.onsuccess = () => {
       const database = request.result;
@@ -96,15 +120,15 @@ async function writeRecords(records: Array<{ key: string; value?: unknown }>): P
     const store = transaction.objectStore(STORE_NAME);
     let request: IDBRequest | undefined;
     transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(storageError(transaction, request, 'Browser storage write failed.'));
-    transaction.onerror = () => reject(storageError(transaction, request, 'Browser storage write failed.'));
+    transaction.onabort = () => reject(writeFailure(storageError(transaction, request, 'Browser storage write failed.')));
+    transaction.onerror = () => reject(writeFailure(storageError(transaction, request, 'Browser storage write failed.')));
     try {
       for (const { key, value } of records) {
         request = value === undefined ? store.delete(key) : store.put(value, key);
       }
     } catch (error: unknown) {
       transaction.abort();
-      reject(error);
+      reject(writeFailure(error));
     }
   });
 }
@@ -128,7 +152,7 @@ export function saveWorkspace<T>(data: T, options?: { mode?: WorkspaceMode }): P
     if (options?.mode) records.push({ key: MODE_KEY, value: options.mode });
     return serialize(() => writeRecords(records));
   } catch (error: unknown) {
-    return Promise.reject(error);
+    return Promise.reject(writeFailure(error));
   }
 }
 
@@ -145,4 +169,30 @@ export function loadMode(): Promise<WorkspaceMode> {
 
 export function saveMode(mode: WorkspaceMode): Promise<void> {
   return serialize(() => writeRecords([{ key: MODE_KEY, value: mode }]));
+}
+
+export type PersistenceState = 'persistent' | 'not-persistent' | 'unsupported';
+
+let persistenceAsked = false;
+
+/** Whether the browser has already promised to keep this site's storage. Never prompts. */
+export async function currentPersistence(): Promise<PersistenceState> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persisted) return 'unsupported';
+    return (await navigator.storage.persisted()) ? 'persistent' : 'not-persistent';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+/** Asks the browser once per page load to keep this site's storage, after the first successful save. */
+export async function requestPersistence(): Promise<PersistenceState> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persist) return 'unsupported';
+    if (persistenceAsked) return await currentPersistence();
+    persistenceAsked = true;
+    return (await navigator.storage.persist()) ? 'persistent' : 'not-persistent';
+  } catch {
+    return 'unsupported';
+  }
 }

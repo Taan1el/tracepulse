@@ -1,7 +1,7 @@
 import type { TraceDetail, TraceSummary } from '../../../shared/types.js';
 import { computeServiceMetrics, filterTraces } from '../../../shared/analytics.js';
 import { importTraceFileAsync, restoreTrace, storableTrace, type StoredTrace } from './traceFiles.js';
-import { clearWorkspace, loadMode, loadWorkspace, saveMode, saveWorkspace, SavedWorkspaceError } from './workspace.js';
+import { clearWorkspace, currentPersistence, loadMode, loadWorkspace, requestPersistence, saveMode, saveWorkspace, SavedWorkspaceError, type PersistenceState } from './workspace.js';
 import type { TraceFilters } from '../services/api.js';
 
 export type WorkspaceMode = 'sample' | 'workspace';
@@ -10,6 +10,7 @@ type StoredTraces = { version: 2; traces: StoredTrace[] } | { version: 1; source
 let mode: WorkspaceMode = 'sample';
 let traces: TraceDetail[] = [];
 let ready: Promise<void> | undefined;
+let persistence: PersistenceState = 'unsupported';
 const listeners = new Set<() => void>();
 
 export function subscribeWorkspace(listener: () => void): () => void {
@@ -20,6 +21,8 @@ export function subscribeWorkspace(listener: () => void): () => void {
 function notify(): void { listeners.forEach((listener) => listener()); }
 export function workspaceMode(): WorkspaceMode { return mode; }
 export function workspaceTraces(): TraceDetail[] { return traces; }
+/** Whether the browser has promised to keep the saved workspace, as far as it has told us. */
+export function workspacePersistence(): PersistenceState { return persistence; }
 
 function unreadable(detail: string): SavedWorkspaceError {
   return new SavedWorkspaceError(`The saved workspace in this browser cannot be read (${detail}). Clear it to start again, or import a backup file to replace it.`);
@@ -47,6 +50,7 @@ export function initializeWorkspace(): Promise<void> {
     const [savedMode, saved] = await Promise.all([loadMode(), loadWorkspace<StoredTraces>()]);
     traces = saved ? await readSaved(saved) : [];
     mode = savedMode;
+    if (saved) persistence = await currentPersistence();
     notify();
   })().catch((error: unknown) => { ready = undefined; throw error; });
   return ready;
@@ -68,6 +72,9 @@ export async function replaceWorkspace(next: TraceDetail[]): Promise<void> {
   mode = 'workspace';
   ready = Promise.resolve();
   notify();
+  // The first save is the moment the browser is worth asking; the answer is shown beside the workspace controls.
+  // Not awaited: a browser may show a permission prompt, and saving must not wait for the answer.
+  void requestPersistence().then((state) => { persistence = state; notify(); });
 }
 
 export async function removeWorkspace(): Promise<void> {

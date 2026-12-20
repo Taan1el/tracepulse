@@ -114,4 +114,89 @@ describe('browser workspace storage', () => {
     expect(await storage.loadWorkspace()).toEqual({ rows: ['recovered'] });
     expect(await storage.loadMode()).toBe('workspace');
   });
+
+  describe('storage failures', () => {
+    it('tells the user to export a backup and free space when the quota is exceeded, and keeps what was saved', async () => {
+      const storage = await import('../local/workspace.js');
+      await storage.saveWorkspace({ rows: ['saved'] });
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); });
+      const failure = await storage.saveWorkspace({ rows: ['too big'] }).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(storage.StorageWriteError);
+      expect((failure as InstanceType<typeof storage.StorageWriteError>).quota).toBe(true);
+      expect((failure as Error).message).toContain('Browser storage is full.');
+      expect((failure as Error).message).toContain('Export a backup, free up space on this device');
+      vi.restoreAllMocks();
+      expect(await storage.loadWorkspace()).toEqual({ rows: ['saved'] });
+    });
+
+    it('gives any other write failure a message with the same two next steps', async () => {
+      const storage = await import('../local/workspace.js');
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('Disk error', 'UnknownError'); });
+      const failure = await storage.saveMode('workspace').catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(storage.StorageWriteError);
+      expect((failure as InstanceType<typeof storage.StorageWriteError>).quota).toBe(false);
+      expect((failure as Error).message).toMatch(/Export a backup.*try again/);
+      expect(((failure as Error).cause as DOMException).name).toBe('UnknownError');
+    });
+
+    it('reports a blocked upgrade as a message about other tabs', async () => {
+      vi.stubGlobal('indexedDB', { open: () => {
+        const request: { onblocked?: () => void } = {};
+        queueMicrotask(() => request.onblocked?.());
+        return request;
+      } });
+      const storage = await import('../local/workspace.js');
+      const failure = await storage.loadMode().catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(storage.StorageBlockedError);
+      expect((failure as Error).message).toBe('Close other TracePulse tabs to update browser storage.');
+    });
+
+    it('closes its connection when another tab upgrades the database, so the upgrade is not blocked', async () => {
+      const storage = await import('../local/workspace.js');
+      await storage.saveWorkspace({ rows: ['saved'] });
+      const blocked = vi.fn();
+      const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('tracepulse-local', 2);
+        request.onblocked = blocked;
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => resolve(request.result);
+      });
+      expect(blocked).not.toHaveBeenCalled();
+      expect(upgraded.version).toBe(2);
+      upgraded.close();
+    });
+  });
+
+  describe('persistent storage', () => {
+    const storageApi = (persisted: boolean, grants: boolean) => ({ persist: vi.fn(async () => grants), persisted: vi.fn(async () => persisted) });
+
+    it('asks the browser once, however many times it is called', async () => {
+      const api = storageApi(false, true);
+      vi.stubGlobal('navigator', { storage: api });
+      const storage = await import('../local/workspace.js');
+      expect(await storage.requestPersistence()).toBe('persistent');
+      api.persisted.mockResolvedValue(true);
+      expect(await storage.requestPersistence()).toBe('persistent');
+      expect(api.persist).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a refusal plainly', async () => {
+      vi.stubGlobal('navigator', { storage: storageApi(false, false) });
+      const storage = await import('../local/workspace.js');
+      expect(await storage.requestPersistence()).toBe('not-persistent');
+    });
+
+    it('does nothing where the browser has no such API, and reads the current state without asking', async () => {
+      vi.stubGlobal('navigator', {});
+      let storage = await import('../local/workspace.js');
+      expect(await storage.requestPersistence()).toBe('unsupported');
+      expect(await storage.currentPersistence()).toBe('unsupported');
+      const api = storageApi(true, false);
+      vi.stubGlobal('navigator', { storage: api });
+      vi.resetModules();
+      storage = await import('../local/workspace.js');
+      expect(await storage.currentPersistence()).toBe('persistent');
+      expect(api.persist).not.toHaveBeenCalled();
+    });
+  });
 });

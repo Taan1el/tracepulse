@@ -238,4 +238,30 @@ describe('Imported trace workspace', () => {
     expect(new Set(topology.edges.map(item => item.id)).size).toBe(2);
     expect(topology.nodes.map(item => item.name).sort()).toEqual(['a', 'a->b', 'b->c', 'c']);
   });
+
+  it('asks the browser to keep the workspace after the first save only, and reports the answer', async () => {
+    const persist = vi.fn(async () => true);
+    vi.stubGlobal('navigator', { ...navigator, storage: { persist, persisted: vi.fn(async () => true) } });
+    const workspace = await import('../local/traceWorkspace.js');
+    const listener = vi.fn();
+    workspace.subscribeWorkspace(listener);
+    expect(persist).not.toHaveBeenCalled();
+    await workspace.replaceWorkspace([trace('a'.repeat(32))]);
+    await vi.waitFor(() => expect(workspace.workspacePersistence()).toBe('persistent'));
+    await workspace.replaceWorkspace([trace('b'.repeat(32))]);
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalled();
+  });
+
+  it('keeps the traces that are open when a save fails because storage is full', async () => {
+    const workspace = await import('../local/traceWorkspace.js');
+    const storage = await import('../local/workspace.js');
+    const first = trace('a'.repeat(32));
+    await workspace.replaceWorkspace([first]);
+    const { IDBObjectStore } = await import('fake-indexeddb');
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('quota', 'QuotaExceededError'); });
+    await expect(workspace.replaceWorkspace([trace('b'.repeat(32))])).rejects.toBeInstanceOf(storage.StorageWriteError);
+    expect(workspace.workspaceTraces().map(item => item.summary.id)).toEqual([first.summary.id]);
+    expect(workspace.workspaceMode()).toBe('workspace');
+  });
 });
