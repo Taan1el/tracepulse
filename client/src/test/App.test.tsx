@@ -288,17 +288,53 @@ describe('Dialogs', () => {
     expect(calls.some((c) => c.includes('4bf92f3577b34da6a3ce929d0e0e4736'))).toBe(false);
   });
 
-  it('shows the API message for an invalid traceparent', async () => {
+  it('explains an invalid traceparent in an error summary that takes focus, and keeps what was typed', async () => {
     const user = await renderLoaded();
-    overrides['/api/w3c/parse'] = () => ({ success: false, error: 'Invalid W3C traceparent header format' });
+    document.title = 'TracePulse | Distributed trace viewer';
+    const title = document.title;
 
     await user.click(screen.getByRole('button', { name: 'Inspect traceparent' }));
     await user.clear(screen.getByLabelText('Header value'));
     await user.type(screen.getByLabelText('Header value'), 'not-a-header');
     await user.click(screen.getByRole('button', { name: 'Parse header' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid W3C traceparent header format');
+    const summary = await screen.findByRole('alert');
+    expect(summary).toHaveFocus();
+    expect(within(summary).getByRole('heading', { name: 'There is a problem' })).toBeInTheDocument();
+    const link = within(summary).getByRole('link', { name: /not a valid traceparent header.*four parts joined by dashes.*for example 00-4bf92f/ });
+    expect(screen.getByLabelText('Header value')).toHaveValue('not-a-header');
+    expect(screen.getByLabelText('Header value')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Header value')).toHaveAccessibleDescription(link.textContent!);
+    expect(document.title).toBe(`Error: ${title}`);
+
+    await user.click(link);
+    expect(screen.getByLabelText('Header value')).toHaveFocus();
+
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(document.title).toBe(title);
   });
+
+  it('asks for a header when the field is empty, without calling the API', async () => {
+    const user = await renderLoaded();
+    await user.click(screen.getByRole('button', { name: 'Inspect traceparent' }));
+    await user.clear(screen.getByLabelText('Header value'));
+    const before = calls.length;
+    await user.click(screen.getByRole('button', { name: 'Parse header' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a traceparent header. Paste one, or choose Generate new context.');
+    expect(calls).toHaveLength(before);
+  });
+
+  it('shows the API message when the server refuses a well-formed header', async () => {
+    const user = await renderLoaded();
+    overrides['/api/w3c/parse'] = () => ({ success: false, error: 'Too many requests. Wait 12 seconds and try again.' });
+
+    await user.click(screen.getByRole('button', { name: 'Inspect traceparent' }));
+    await user.click(screen.getByRole('button', { name: 'Parse header' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many requests. Wait 12 seconds and try again.');
+    expect(screen.getByLabelText('Header value')).toHaveValue('00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01');
+  });
+
 
   it('closes with the close button and with Escape, and returns focus', async () => {
     const user = await renderLoaded();

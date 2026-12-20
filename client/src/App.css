@@ -301,6 +301,12 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 .choice input[type='radio']:checked::before { background-color: var(--accent); border-color: var(--accent); }
 .choice label { display: flex; flex-direction: column; cursor: pointer; font-size: 14px; line-height: 1.4; padding-block: 0.4rem; flex: 1; }
 .choice label span { font-size: 12px; color: var(--ink-2); }
+.error-summary { border: 2px solid var(--bad); border-radius: var(--radius); padding: 12px 16px; }
+.error-summary h3 { font-family: var(--font-heading); font-size: 15px; font-weight: 600; color: var(--ink); }
+.error-summary ul { margin: 8px 0 0; padding-left: 18px; }
+.error-summary a { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--bad); text-decoration: underline; }
+.field-error { font-size: 13px; color: var(--bad); }
+.field input[aria-invalid='true'] { border-color: var(--bad); }
 .form-message { display: block; font-size: 13px; color: var(--ink-2); }
 .form-message:empty { display: none; }
 .result-facts { margin-top: 0; padding-top: 1rem; border-top: 1px solid var(--rule); }
