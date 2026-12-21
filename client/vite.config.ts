@@ -18,7 +18,8 @@ export default defineConfig(({ mode }) => {
       description: 'A trace viewer for files stored in this browser.',
     })] : [])],
     base: isPagesBuild ? '/tracepulse/' : '/',
-    build: { assetsInlineLimit: isPagesBuild ? 0 : undefined },
+    // Fonts and images are always separate files: the Content-Security-Policy of both builds allows data: URIs for images only.
+    build: { assetsInlineLimit: 0 },
     define: {
       'import.meta.env.VITE_DEMO_MODE': JSON.stringify(isPagesBuild ? 'true' : 'false'),
     },
