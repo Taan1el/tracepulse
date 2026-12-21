@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - A trace takes its HTTP status from its root span for sample and server traces, not from the last span.
 - The Jaeger export writes each attribute once, so a backup of a file near the 32 MiB limit no longer grows past it. Older exports still import.
+- The page served by the Node server no longer has its fonts blocked by the Content-Security-Policy: fonts are always built as separate files.
 - Focus no longer falls to the page after clearing the workspace or after confirming or cancelling a replacement.
 - The REST client explains an answer that is not JSON instead of failing to parse it.
 
